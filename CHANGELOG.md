@@ -10,6 +10,12 @@ section is empty or its compare link at the bottom is missing.
 
 ## [Unreleased]
 
+### Fixed
+
+- The README FAQ said the affinity policy also moves the DPCs that follow a device's interrupts. On a network
+  card with RSS it moves only the interrupt routine: the receive DPCs stay on the cores RSS picks, as the
+  Verify section already showed.
+
 ## [1.2.0] - 2026-11-12
 
 ### Added

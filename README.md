@@ -176,7 +176,7 @@ Prefer a System Restore point anyway? Create one yourself before running: `Check
 
 ### What is interrupt affinity (IRQ affinity)?
 
-The set of CPU cores allowed to service a device's interrupts — both the interrupt service routine (ISR) and the deferred procedure calls (DPCs) that follow it. Windows computes it from the device's *affinity policy*; this script sets that policy per device.
+The set of CPU cores allowed to run a device's interrupt service routine (ISR). The deferred procedure call (DPC) that the ISR queues usually runs on the same core, but a network card with RSS (Receive Side Scaling) queues its receive DPCs on the cores RSS picks, so on such a card the policy moves only the ISR (see [Verify](#verify-watch-the-interrupts-move)). Windows computes the allowed cores from the device's *affinity policy*; this script sets that policy per device.
 
 ### Does pinning interrupts reduce input lag or increase FPS?
 
