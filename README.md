@@ -2,10 +2,11 @@
 
 # Interrupt Affinity Utility
 
-**Pin device interrupts to the CPU cores you pick. P/E-core aware.**
+**A free interrupt affinity policy tool for Windows 10 and 11. Pick a device, pick its CPU cores.**
 
-An open-source PowerShell script to view and set the **interrupt affinity policy** of PCI devices on Windows 10/11 — a transparent alternative to GoInterruptPolicy and the retired Microsoft Interrupt-Affinity Policy Tool.
-Zero install. Zero dependencies. Built-in undo.
+This open-source PowerShell script shows the interrupt affinity policy of your graphics card, network card, USB controllers and audio, and lets you pin their interrupts to the CPU cores you pick. It labels P-cores and E-cores and saves an undo file before every change. Nothing to install: [run one line](#quick-start).
+
+On one Realtek network card we checked that the interrupt routine (ISR) [moves to the core you pick](#verify-watch-the-interrupts-move). The receive work that follows it (DPCs) stayed on the cores Windows networking (RSS) chose. The effect on FPS, input lag and stutter is not measured.
 
 [![ci](https://img.shields.io/github/actions/workflow/status/vadyaravadim/interrupt-affinity-utility/ci.yml?label=ci&logo=powershell)](https://github.com/vadyaravadim/interrupt-affinity-utility/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -24,8 +25,6 @@ If it works for you, a ⭐ helps others find it.
 ---
 
 ![Out-GridView device picker showing PCI devices (GPU, NIC, USB, audio) with their current interrupt affinity policy and assigned cores](assets/screenshot.png)
-
-![Core picker grid listing logical CPUs labeled P-Core / E-Core with their physical core index](assets/cores.png)
 
 ## Quick Start
 
@@ -65,8 +64,10 @@ However you launch it:
 
 1. Click **Yes** on the UAC prompt (the script requests admin rights on its own).
 2. In the first grid, `Ctrl`-click the devices you want, then click **OK**.
-3. In the second grid, `Ctrl`-click the CPU core(s) that should service their interrupts, then click **OK**.
+3. In the second grid, pick the CPU core that should handle their interrupts, then click **OK**. The grid accepts several cores with `Ctrl`-click, but [start with one](#which-cores-should-i-pick-on-a-hybrid-cpu-p-cores-vs-e-cores).
 4. **Restart the device** (disable/enable in Device Manager) or reboot.
+
+![Core picker grid listing logical CPUs labeled P-Core / E-Core with their physical core index](assets/cores.png)
 
 ### Optional switches
 
@@ -88,26 +89,24 @@ Calling `.\interrupt-affinity-utility.ps1` directly only works if your execution
 
 ## What It Does
 
-1. **Scans** PCI devices and shows the latency-critical ones (GPU, network, USB, audio) in a grid with their current affinity policy and assigned cores
+1. **Scans** PCI devices and shows the graphics, network, USB and audio ones in a grid with their current affinity policy and assigned cores
 2. **Lets you pick cores** in a second grid — on hybrid CPUs (Intel 12th gen+) every logical CPU is labeled **P-Core** or **E-Core**, and HT/SMT siblings are visible via the physical core column
 3. **Backs up** the previous state of every selected device to a timestamped `affinity_undo_*.reg` file next to the script — **before** changing anything — and records each device's very first pre-tool state in a cumulative `affinity_undo_original.reg`
 4. **Pins the interrupts** by writing the documented `DevicePolicy` / `AssignmentSetOverride` registry values
 
 Rollback = double-click the undo file, then restart the device or reboot. No System Restore needed — works from Safe Mode too.
 
-## The Problem: Who Services Your Interrupts?
+## Why Pin a Device's Interrupts?
 
-Every time your GPU finishes a frame or your NIC receives a packet, it raises an interrupt, and some CPU core stops what it's doing to service it (the ISR), then runs the follow-up work (the DPC). By default Windows decides which cores that happens on — and its choice can collide with whatever those cores are already busy with. On hybrid CPUs the interrupts of a latency-critical device can even land on slower E-cores.
+When your GPU finishes a frame or your network card receives a packet, it raises an interrupt. A CPU core stops what it's doing and runs a short driver routine (the ISR), which queues the follow-up work (the DPC). Windows chooses that core. An **affinity policy** can limit the choice to the cores you name.
 
-An **affinity policy** tells Windows which cores are allowed to service a given device's interrupts. Guides recommend pinning a latency-critical device (GPU, NIC, audio, USB) to one or two dedicated P-cores, away from CPU 0, for:
+Guides recommend pinning a GPU, network card, USB controller or audio device to a P-core other than CPU 0 when you see:
 
 - DPC latency spikes and frame-time stutters despite high FPS
 - Audio popping / crackling under load
 - Inconsistent input response in competitive games
 
-We confirmed the pin holds (see [Verify](#verify-watch-the-interrupts-move)). Whether it fixes any of the above we have not measured yet, so measure your own system before and after.
-
-It is also the standard server-side technique for network scaling — Microsoft shipped a dedicated tool for exactly this in the Windows Server era (see [FAQ](#how-is-this-different-from-the-microsoft-interrupt-affinity-policy-tool-intpolicy)).
+We confirmed the pin holds (see [Verify](#verify-watch-the-interrupts-move)). Whether it fixes any of the above we have not measured yet, so measure your own system before and after. [Microsoft recommends using the default policy if applicable](https://learn.microsoft.com/windows-hardware/drivers/kernel/interrupt-affinity-and-priority).
 
 ## Requirements
 
@@ -141,7 +140,7 @@ HKLM\SYSTEM\CurrentControlSet\Enum\PCI\<device>\<instance>\Device Parameters\Int
 
 The script writes `DevicePolicy = 4` plus your core mask, and shows the current policy of every device in the grid — so a policy set earlier (by this script, GoInterruptPolicy, or a driver INF) is always visible before you change it.
 
-P/E-core labels come from the `GetSystemCpuSetInformation` Windows API (the `EfficiencyClass` field) — the same source the Windows scheduler uses, not a clock-speed guess.
+P/E-core labels come from the `EfficiencyClass` field of the `GetSystemCpuSetInformation` Windows API, not from a clock-speed guess.
 
 The new policy is read when the device's driver starts, so it takes effect after a device restart (disable/enable in Device Manager) or a reboot.
 
@@ -160,7 +159,7 @@ After restarting the device, put it under load (for a NIC: download something; f
 - **perfmon** → **Per Processor Network Interface Card Activity ▸ Interrupts/sec** shows the same thing graphically; for non-NIC devices use a trace (`xperf -a dpcisr`) or LatencyMon's per-CPU view.
 - Or run the script with `-Status` (no admin rights needed) — it prints the current policy and core list of every device. That shows the setting is in place, not where the interrupts land; the checks above show that.
 
-This exact check is how the utility was validated on a Realtek 2.5GbE NIC (i9-14900F): with the default policy its ISR ran on CPU 1; pinned to CPU 10 it moved to CPU 10 (~6600 interrupts/sec under a saturated download), pinned to CPU 20 it moved to CPU 20, and applying the undo files put it back on CPU 1. The receive DPCs kept landing on the RSS-owned CPUs throughout — see the [RSS FAQ](#why-dont-my-cores-change-anything-for-my-nic).
+This exact check is how the utility was validated on a Realtek 2.5GbE NIC (i9-14900F): with the default policy its ISR ran on CPU 1; pinned to CPU 10 it moved to CPU 10 (~6600 interrupts/sec under a saturated download), pinned to CPU 20 it moved to CPU 20, and applying the undo files put it back on CPU 1. The receive DPCs kept landing on the RSS-owned CPUs throughout — see the [RSS FAQ](#why-dont-my-cores-change-anything-for-my-nic). We tested one core at a time, on this one device, and the raw logs are not published yet.
 
 ## Reverting
 
@@ -180,27 +179,45 @@ The set of CPU cores allowed to run a device's interrupt service routine (ISR). 
 
 ### Does pinning interrupts reduce input lag or increase FPS?
 
-We have not measured either. What we checked is that the pin holds: a Realtek 2.5GbE card serviced its interrupts on whichever core we chose (see [Verify](#verify-watch-the-interrupts-move)). The idea behind the tweak is that a device's ISR and DPCs wait less on a lightly loaded P-core than on a busy one. Whether that changes anything in your games, measure before and after (e.g. with LatencyMon or perfmon) instead of stacking tweaks blindly.
+We have not measured either. What we checked is that the pin holds: a Realtek 2.5GbE card ran its interrupt routine on each of the two cores we chose (see [Verify](#verify-watch-the-interrupts-move)). The idea behind the tweak is that a device's ISR and DPCs wait less on a lightly loaded P-core than on a busy one. Whether that changes anything in your games, measure before and after (e.g. with LatencyMon or perfmon) instead of stacking tweaks blindly.
 
 ### Which cores should I pick on a hybrid CPU (P-cores vs E-cores)?
 
-For latency-critical devices: **P-cores**, and conventionally not CPU 0 (a lot of system interrupt traffic already lands there). On CPUs with Hyper-Threading, the two logical CPUs sharing one physical core are visible in the grid via the **PhysicalCore** column — picking one logical CPU per physical core avoids sharing the core with its busy sibling. A common choice is one or two P-cores that your game threads don't saturate.
+Start with one P-core that your game doesn't keep busy. The grid's **Type** column tells you which CPUs are P-cores, and on a CPU with Hyper-Threading or SMT, two CPUs with the same **PhysicalCore** number are two threads of one core.
+
+- **One core or several?** The script accepts several, but we only tested one at a time. The author of GoInterruptPolicy [reports](https://github.com/spddl/GoInterruptPolicy#choosing-cpus) that on the systems tested so far Windows honored the policy only with exactly one CPU selected, and with several the interrupts fell back to CPU 0. If you pick more, [check where they land](#verify-watch-the-interrupts-move).
+- **Two threads of one core?** Skip that. [Microsoft's Windows Server 2008 guidance for network adapters](https://learn.microsoft.com/biztalk/technical-guides/general-guidelines-for-improving-operating-system-performance) says it won't increase performance and could degrade it.
+- **CPU 0?** Guides usually avoid it because they expect it to be busier. We have not measured that.
 
 ### Is it safe?
 
-`DevicePolicy` and `AssignmentSetOverride` are documented, reversible registry values. Before every change the script saves a `.reg` undo file with the previous state of the values it changes. Worst case, a device that misbehaves with a restrictive mask reverts as soon as you apply the undo file and restart it (works from Safe Mode too). One real footgun to avoid: don't pin *everything* to the same single core — you'd recreate the very contention you're trying to remove.
+`DevicePolicy` and `AssignmentSetOverride` are documented, reversible registry values. Before every change the script saves a `.reg` undo file with the previous state of the values it changes. Worst case, a device that misbehaves with a restrictive mask reverts as soon as you apply the undo file and restart it (works from Safe Mode too). Don't pin *everything* to the same core: those devices would then compete for it.
 
-### How is this different from GoInterruptPolicy?
+### Is the Microsoft Interrupt-Affinity Policy Tool (IntPolicy) still available?
 
-[GoInterruptPolicy](https://github.com/spddl/GoInterruptPolicy) is a solid GUI tool, but it ships as a compiled `.exe` — you run a binary and trust the build. This is a ~400-line PowerShell script you can read top to bottom before running, it filters the list down to latency-critical devices, labels P/E-cores on hybrid CPUs, and writes a `.reg` undo file before every change. It deliberately does *less*: no `DevicePriority`, no MSI toggles (that's [MSI Mode Utility](https://github.com/vadyaravadim/msi-mode-utility)'s job), no message-limit editing. Use whichever you prefer — this is the transparent, scriptable option.
+Not from Microsoft: [Bitsum reports](https://bitsum.com/irqcontrol/) that the download is gone from Microsoft's site. TechPowerUp still [hosts a copy](https://www.techpowerup.com/download/microsoft-interrupt-affinity-tool/). This script writes the same two registry values, so you don't need the old program to pin a device to chosen cores. It sets only the SpecifiedProcessors policy.
 
-### How is this different from the Microsoft Interrupt-Affinity Policy Tool (IntPolicy)?
+### How does it compare to GoInterruptPolicy and IRQControl?
 
-IntPolicy was Microsoft's own GUI for exactly these registry values, distributed via the old WHDC site for Windows Server tuning — it's long retired and hard to find a trustworthy copy of. This script sets the same documented values, adds the undo file, and knows about P/E-cores, which didn't exist in IntPolicy's era.
+All three set the same per-device policy and label P-cores and E-cores. The other two do more. Compared in December 2026:
+
+| | This script | [GoInterruptPolicy](https://github.com/spddl/GoInterruptPolicy) | [IRQControl](https://bitsum.com/irqcontrol/) |
+| --- | --- | --- | --- |
+| What you run | A PowerShell script | An `.exe`, source on GitHub | An `.exe` from Bitsum, in beta |
+| Undo | `.reg` file written before every change | `.reg` export you start yourself | Original settings saved before the first change |
+| MSI mode and interrupt priority | No | Yes | Yes |
+| Shows the CPUs Windows chose | No, only the setting | Yes, live | Yes |
+| Restarts the device for you | No | On request | Yes, where it is safe |
+
+Pick GoInterruptPolicy to watch interrupts live or to script changes from the command line. Pick IRQControl for a regular Windows app that also restarts devices. This script is for people who want to read the code before running it as administrator and get an undo file every time. MSI mode has its own script, [MSI Mode Utility](https://github.com/vadyaravadim/msi-mode-utility).
+
+### What does "Registry value for affinity mask has unexpected type" mean?
+
+It's an error about the affinity mask that people report from Microsoft's old IntPolicy tool ([example](https://forums.thefpsreview.com/threads/amd-radeon-rx-5700-series-overclocking.744/)). The mask is the `AssignmentSetOverride` value, and Microsoft allows three registry types for it: `REG_BINARY`, `REG_DWORD` and `REG_QWORD`. We have not reproduced the error. This script reads all three types, shows any other type as `Unreadable`, and writes `REG_BINARY`.
 
 ### Why don't my cores change anything for my NIC?
 
-Three usual reasons: (1) the device wasn't restarted — the policy is read at driver start; (2) the policy shows `Default` again — some driver updates recreate the key; (3) for NICs specifically, **RSS** (Receive Side Scaling) distributes receive processing across its own set of CPUs. Interrupt affinity and RSS interact: if you want to steer RSS itself, use `Set-NetAdapterRss -BaseProcessorNumber/-MaxProcessors` — the interrupt affinity policy is the right tool for pinning the interrupt itself, not for reshaping RSS spreading.
+Three usual reasons: (1) the device wasn't restarted — the policy is read at driver start; (2) the policy shows `Default` again, for example after a driver update: check with `-Status`; (3) for NICs specifically, **RSS** (Receive Side Scaling) distributes receive processing across its own set of CPUs. Interrupt affinity and RSS interact: if you want to steer RSS itself, use `Set-NetAdapterRss -BaseProcessorNumber/-MaxProcessors` — the interrupt affinity policy is the right tool for pinning the interrupt itself, not for reshaping RSS spreading.
 
 ### Should I combine this with MSI mode?
 
@@ -208,11 +225,11 @@ They're complementary: [MSI Mode Utility](https://github.com/vadyaravadim/msi-mo
 
 ### What about DevicePriority?
 
-The same registry key also accepts a `DevicePriority` value (interrupt priority). This script doesn't touch it: raising priorities rarely helps and makes latency problems harder to reason about. Because the undo file is value-level, a `DevicePriority` set by another tool survives both this script's changes and its undo.
+The same registry key also accepts a `DevicePriority` value (interrupt priority). This script doesn't touch it, and we have not measured what it does. Because the undo file is value-level, a `DevicePriority` set by another tool survives both this script's changes and its undo.
 
 ### Where are my NVMe drives?
 
-Hidden by the default filter on purpose: NVMe already spreads MSI-X interrupts across cores out of the box, and pinning them usually hurts. Use `-ShowAll` if you want to see them anyway.
+Hidden on purpose: the default list holds only the devices that guides recommend pinning (graphics, network, USB and audio). Use `-ShowAll` to see storage controllers too. We have not measured what pinning an NVMe drive does.
 
 ### How do I remove the script itself?
 
@@ -241,8 +258,6 @@ Editing interrupt settings can, in rare cases, cause a device to fail to start. 
 ---
 
 <div align="center">
-
-If this helped, consider giving it a ⭐
 
 [Report Issues](https://github.com/vadyaravadim/interrupt-affinity-utility/issues)
 
