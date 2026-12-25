@@ -259,6 +259,8 @@ Editing interrupt settings can, in rare cases, cause a device to fail to start. 
 
 <div align="center">
 
+If this helped, consider giving it a ⭐
+
 [Report Issues](https://github.com/vadyaravadim/interrupt-affinity-utility/issues)
 
 </div>
