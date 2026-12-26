@@ -24,7 +24,7 @@
 
 .EXTERNALSCRIPTDEPENDENCIES
 
-.RELEASENOTES https://github.com/vadyaravadim/interrupt-affinity-utility/blob/main/CHANGELOG.md
+.RELEASENOTES https://github.com/vadyaravadim/interrupt-affinity-utility/releases
 
 .PRIVATEDATA
 
