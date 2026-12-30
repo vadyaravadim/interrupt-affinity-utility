@@ -6,13 +6,13 @@ BeforeAll {
     $script:scriptPath = Join-Path $PSScriptRoot '..\interrupt-affinity-utility.ps1'
     $script:scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
     # .github/live.ps1 has the same parameters as the script it checks, so it is
-    # parsed the same way; only its table parser is tested here, the rest needs
-    # the real system.
+    # parsed the same way; only its table parser and row accounting are tested
+    # here, the rest needs the real system.
     $livePath = Join-Path $PSScriptRoot '..\.github\live.ps1'
     $liveAst = [System.Management.Automation.Language.Parser]::ParseFile($livePath, [ref]$null, [ref]$null)
-    $tableParser = $liveAst.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-TableRows' }, $true)
-    if (-not $tableParser) { throw '.github/live.ps1 does not define Get-TableRows' }
-    . ([scriptblock]::Create($tableParser.Extent.Text))
+        $liveFunctions = @($liveAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-TableRows', 'Test-Run', 'Get-DeviceCells' }, $true))
+        if ($liveFunctions.Count -ne 3) { throw '.github/live.ps1 does not define Get-TableRows, Test-Run and Get-DeviceCells' }
+    $liveFunctions | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 
     function Find-ScriptNode([scriptblock]$Predicate) {
         $scriptAst.Find($Predicate, $true)
@@ -259,6 +259,42 @@ Describe 'the live check reads the -Status table of every PowerShell' {
         $rows[1].Cores | Should -BeExactly ''
     }
 
+
+    It 'counts no hidden device when the script prints no hidden line' {
+        function Add-Problem([string]$Text) { $script:testProblems.Add($Text) }
+        function Write-Note([string[]]$Lines) { }
+        $script:testProblems = New-Object 'Collections.Generic.List[string]'
+        $out = @(
+            '  INTERRUPT AFFINITY UTILITY dev build',
+            'Name      Policy  Cores',
+            '----      ------  -----',
+            'Fake NIC  Default -',
+            ''
+        )
+        $devices = @([pscustomobject]@{ Name = 'Fake NIC'; Path = 'TestDrive:\no-such-key'; Shown = $true })
+        Test-Run '-Status' $out $devices $false | Out-Null
+        $script:testProblems.Count | Should -Be 0
+    }
+
+    It 'finds a problem when the hidden count does not match the devices' {
+        function Add-Problem([string]$Text) { $script:testProblems.Add($Text) }
+        function Write-Note([string[]]$Lines) { }
+        $script:testProblems = New-Object 'Collections.Generic.List[string]'
+        $out = @(
+            '  INTERRUPT AFFINITY UTILITY dev build',
+            'Name      Policy  Cores',
+            '----      ------  -----',
+            'Fake NIC  Default -',
+            ''
+        )
+        $devices = @(
+            [pscustomobject]@{ Name = 'Fake NIC'; Path = 'TestDrive:\no-such-key'; Shown = $true },
+            [pscustomobject]@{ Name = 'Bridge'; Path = 'TestDrive:\no-such-key'; Shown = $false }
+        )
+        Test-Run '-Status' $out $devices $false | Out-Null
+        $script:testProblems.Count | Should -Be 1
+        $script:testProblems[0] | Should -BeExactly '1 rows and 0 hidden device(s), expected 1 and 1'
+    }
     It 'finds no table without the Name, Policy header' {
         @(Get-TableRows @('Scanning PCI devices...', 'No matching devices found. Try -ShowAll.')).Count | Should -Be 0
     }

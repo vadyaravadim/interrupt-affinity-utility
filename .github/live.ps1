@@ -171,8 +171,9 @@ function Get-TableRows([string[]]$Out) {
 function Test-Run([string]$Name, [string[]]$Out, [object[]]$Devices, [bool]$ShowAll) {
     $rows = @(Get-TableRows $Out)
     $hasCores = @($Out | Where-Object { $_ -match '^\s*Name\s+Policy\s+Cores\s*$' }).Count -gt 0
+    # The script prints the hidden count only when it hid at least one device.
     $hiddenMatch = [regex]::Match(($Out -join "`n"), '(?m)^(\d+) more device\(s\)')
-    $hidden = if ($hiddenMatch.Success) { [int]$hiddenMatch.Groups[1].Value } else { -1 }
+    $hidden = if ($hiddenMatch.Success) { [int]$hiddenMatch.Groups[1].Value } else { 0 }
     $none = @($Out | Where-Object { $_ -match '^No matching devices found' }).Count
     $shown = @($Devices | Where-Object { $_.Shown })
     Write-Note "rows: $($rows.Count), hidden: $hidden, empty note: $none, PCI devices with an Interrupt Management key: $($Devices.Count), listed without -ShowAll: $($shown.Count)"

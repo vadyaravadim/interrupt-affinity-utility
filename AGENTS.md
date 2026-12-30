@@ -89,9 +89,9 @@ preview leg is not required: it only warns.
   runs the script with `-Status` and `-Status -ShowAll` and compares both tables with what `Get-PnpDevice` and the
   registry say on that machine: the `-ShowAll` table has one row per PCI device with an `Interrupt Management` key,
   the `-Status` rows and its hidden count add up to the same devices, and a row whose name belongs to one device has
-  `Policy` and `Cores` cells that agree with `DevicePolicy` and `AssignmentSetOverride`. Both runs must exit 0
-  without an `ERROR:` line and leave no change under an `Affinity Policy` key, no undo file and nothing in the folder
-  the pipeline hands over. It never proves the `Out-GridView` pickers, a registry write or an undo file's content, and
+  `Policy` cell that agrees with `DevicePolicy`, and a `Cores` cell that agrees with `AssignmentSetOverride` when
+  the table shows that column. Both runs must exit 0 without an `ERROR:` line and leave the values under an
+  `Affinity Policy` key, the undo files and the folder the pipeline hands over unchanged. It never proves the `Out-GridView` pickers, a registry write or an undo file's content, and
   it does not require a device to be present: the same image listed its network adapter in one run on 2026-12-30 (run
   `52785134892`) and found no matching device in another (`52787103671`). It is `continue-on-error`, in no ruleset
   and not in the release's `needs:`.
