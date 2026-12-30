@@ -5,6 +5,14 @@ BeforeDiscovery {
 BeforeAll {
     $script:scriptPath = Join-Path $PSScriptRoot '..\interrupt-affinity-utility.ps1'
     $script:scriptAst = [System.Management.Automation.Language.Parser]::ParseFile($scriptPath, [ref]$null, [ref]$null)
+    # .github/live.ps1 has the same parameters as the script it checks, so it is
+    # parsed the same way; only its table parser and row accounting are tested
+    # here, the rest needs the real system.
+    $livePath = Join-Path $PSScriptRoot '..\.github\live.ps1'
+    $liveAst = [System.Management.Automation.Language.Parser]::ParseFile($livePath, [ref]$null, [ref]$null)
+        $liveFunctions = @($liveAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -in 'Get-TableRows', 'Test-Run', 'Get-DeviceCells' }, $true))
+        if ($liveFunctions.Count -ne 3) { throw '.github/live.ps1 does not define Get-TableRows, Test-Run and Get-DeviceCells' }
+    $liveFunctions | ForEach-Object { . ([scriptblock]::Create($_.Extent.Text)) }
 
     function Find-ScriptNode([scriptblock]$Predicate) {
         $scriptAst.Find($Predicate, $true)
@@ -199,6 +207,96 @@ Describe 'whole-script runs with every device, registry and grid command mocked'
             Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'Done. 0 of 1*' }
             Should -Invoke Write-Host -Times 1 -Exactly -ParameterFilter { "$Object" -like 'Restart the device*' } -Because 'the device already has its DevicePolicy changed'
         }
+    }
+}
+
+Describe 'the live check reads the -Status table of every PowerShell' {
+    It 'takes the cells from the header line, not the dashes Windows PowerShell 5.1 pads' {
+        $out = @(
+            '',
+            'Name                                                            Policy  Cores',
+            '----                                                            ------  -----',
+            'AMD Radeon RX 7800 XT                                           Default -    ',
+            'Intel(R) USB 3.20 eXtensible Host Controller - 1.20 (Microsoft) Default -    ',
+            ''
+        )
+        $rows = @(Get-TableRows $out)
+        $rows.Count | Should -Be 2
+        $rows[1].Name | Should -BeExactly 'Intel(R) USB 3.20 eXtensible Host Controller - 1.20 (Microsoft)'
+        $rows[1].Policy | Should -BeExactly 'Default'
+        $rows[1].Cores | Should -BeExactly '-'
+    }
+
+    It 'reads the cells PowerShell 7 pads past its dashes, once their color escapes are gone' {
+        $out = @(
+            ('Name' + (' ' * 40) + 'Policy' + (' ' * 9) + 'Cores'),
+            ('----' + (' ' * 40) + '------' + (' ' * 10) + '-----'),
+            ('AMD Radeon RX 7800 XT'.PadRight(44) + 'SpreadMessages'.PadRight(16) + '-'),
+            ('Realtek Gaming 2.5GbE Family Controller #2'.PadRight(44) + 'Default'.PadRight(16) + '2-4,7'),
+            ''
+        )
+        $rows = @(Get-TableRows $out)
+        $rows.Count | Should -Be 2
+        $rows[0].Name | Should -BeExactly 'AMD Radeon RX 7800 XT'
+        $rows[0].Policy | Should -BeExactly 'SpreadMessages'
+        $rows[0].Cores | Should -BeExactly '-'
+        $rows[1].Policy | Should -BeExactly 'Default'
+        $rows[1].Cores | Should -BeExactly '2-4,7'
+    }
+
+    It 'still reads the policy cells when a long device name pushes the Cores column out of the table' {
+        $out = @(
+            ('Name' + (' ' * 107) + 'Policy '),
+            ('----' + (' ' * 107) + '------ '),
+            (('N' * 110) + ' Default'),
+            ('Short' + (' ' * 105) + ' Default'),
+            ''
+        )
+        $rows = @(Get-TableRows $out)
+        $rows.Count | Should -Be 2
+        $rows[1].Name | Should -BeExactly 'Short'
+        $rows[1].Policy | Should -BeExactly 'Default'
+        $rows[1].Cores | Should -BeExactly ''
+    }
+
+
+    It 'counts no hidden device when the script prints no hidden line' {
+        function Add-Problem([string]$Text) { $script:testProblems.Add($Text) }
+        function Write-Note([string[]]$Lines) { }
+        $script:testProblems = New-Object 'Collections.Generic.List[string]'
+        $out = @(
+            '  INTERRUPT AFFINITY UTILITY dev build',
+            'Name      Policy  Cores',
+            '----      ------  -----',
+            'Fake NIC  Default -',
+            ''
+        )
+        $devices = @([pscustomobject]@{ Name = 'Fake NIC'; Path = 'TestDrive:\no-such-key'; Shown = $true })
+        Test-Run '-Status' $out $devices $false | Out-Null
+        $script:testProblems.Count | Should -Be 0
+    }
+
+    It 'finds a problem when the hidden count does not match the devices' {
+        function Add-Problem([string]$Text) { $script:testProblems.Add($Text) }
+        function Write-Note([string[]]$Lines) { }
+        $script:testProblems = New-Object 'Collections.Generic.List[string]'
+        $out = @(
+            '  INTERRUPT AFFINITY UTILITY dev build',
+            'Name      Policy  Cores',
+            '----      ------  -----',
+            'Fake NIC  Default -',
+            ''
+        )
+        $devices = @(
+            [pscustomobject]@{ Name = 'Fake NIC'; Path = 'TestDrive:\no-such-key'; Shown = $true },
+            [pscustomobject]@{ Name = 'Bridge'; Path = 'TestDrive:\no-such-key'; Shown = $false }
+        )
+        Test-Run '-Status' $out $devices $false | Out-Null
+        $script:testProblems.Count | Should -Be 1
+        $script:testProblems[0] | Should -BeExactly '1 rows and 0 hidden device(s), expected 1 and 1'
+    }
+    It 'finds no table without the Name, Policy header' {
+        @(Get-TableRows @('Scanning PCI devices...', 'No matching devices found. Try -ShowAll.')).Count | Should -Be 0
     }
 }
 
